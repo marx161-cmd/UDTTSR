@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">UDTTSR</string>
+    <string name="tts_engine_name">UDTTSR Kokoro G5</string>
+</resources>

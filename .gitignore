@@ -1,0 +1,24 @@
+# Build output
+/build/
+/app/build/
+/.gradle/
+/.kotlin/
+local.properties
+__pycache__/
+*.pyc
+
+# Generated/staged model assets and debug output (regenerate via predictor/
+# export scripts + tools/collect_assets.py; see README's repo hygiene note)
+/dist/
+/predictor/*.onnx
+/app/src/main/assets/kokoro/*.onnx
+/app/src/main/assets/kokoro/*.f32
+/app/src/main/assets/kokoro/.udttsr-ready
+
+# Proprietary/external-source native libs -- see README's repo hygiene note.
+# libLiteRtDispatch_GoogleTensor.so must NEVER be committed (Google-internal
+# build, proprietary NPU firmware interface). libkokoro_g5_worker.so's real
+# source lives outside this repo entirely. The rest of jniLibs (espeak-ng,
+# libc++_shared, libpcaudio) are legitimately open and fine to commit.
+/app/src/main/jniLibs/**/libLiteRtDispatch_GoogleTensor.so
+/app/src/main/jniLibs/**/libkokoro_g5_worker.so
