@@ -2,6 +2,7 @@ package com.termux.udttsr
 
 import android.content.Context
 import android.util.Log
+import com.termux.udttsr.npud.NpudClient
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -21,59 +22,16 @@ class KokoroWorkerClient(private val context: Context) {
     var isReady = false
         private set
 
+    /**
+     * Kept for API compatibility with existing callers. npud owns the worker
+     * lifecycle now, so this only checks the daemon is reachable rather than
+     * spawning a second kokoro worker that would compete with it for the NPU.
+     */
     @Synchronized
     fun start() {
-        if (isReady && process?.isAlive == true) return
-
-        stop()
-        val nativeLibDir = context.applicationInfo.nativeLibraryDir
-        val binary = File(nativeLibDir, "libkokoro_g5_worker.so")
-        if (!binary.canExecute()) {
-            error("worker missing or not executable: ${binary.absolutePath}")
-        }
-
-        val workDir = File(context.filesDir, "kokoro").also { it.mkdirs() }
-        val pb = ProcessBuilder(
-            binary.absolutePath,
-            "--model_dir=$MODEL_DIR",
-            "--dispatch_lib_dir=$nativeLibDir",
-        )
-        pb.environment()["LD_LIBRARY_PATH"] = "$nativeLibDir:/vendor/lib64"
-        pb.redirectErrorStream(false)
-        process = pb.start()
-        val current = process ?: error("worker process was not created")
-
-        Thread {
-            BufferedReader(InputStreamReader(current.errorStream)).forEachLine { line ->
-                Log.v(TAG_ERR, line)
-            }
-        }.also {
-            it.isDaemon = true
-            it.name = "KokoroG5Worker-err"
-            it.start()
-        }
-
-        writer = PrintWriter(current.outputStream.bufferedWriter())
-        stdoutQueue = LinkedBlockingQueue()
-        Thread {
-            BufferedReader(InputStreamReader(current.inputStream)).forEachLine { line ->
-                stdoutQueue.offer(line)
-            }
-        }.also {
-            it.isDaemon = true
-            it.name = "KokoroG5Worker-out"
-            it.start()
-        }
-
-        while (true) {
-            val line = stdoutQueue.poll(START_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                ?: error("worker did not become ready")
-            Log.d(TAG, "startup: $line")
-            if (line.contains("KOKORO_G5_READY")) {
-                isReady = true
-                return
-            }
-            if (line.contains("KOKORO_G5_ERROR")) error(line)
+        isReady = NpudClient.isAvailable()
+        if (!isReady) {
+            Log.w(TAG, "npud not reachable at ${NpudClient.SOCKET_PATH}; TTS will fail")
         }
     }
 
@@ -93,6 +51,7 @@ class KokoroWorkerClient(private val context: Context) {
             val halves = splitInHalf(trimmed) ?: throw e
             Log.i(TAG, "utterance too long for one bucket, splitting: \"$trimmed\"")
             synthesizeInto(halves.first, voice, out)
+            out.write(silencePcm(SPLIT_GAP_MS))
             synthesizeInto(halves.second, voice, out)
         }
     }
@@ -107,7 +66,7 @@ class KokoroWorkerClient(private val context: Context) {
 
     private fun synthesizePart(text: String, voice: String): ByteArray {
         val phonemes = phonemizer.phonemize(text, voice)
-        val request = frontend.prepare(phonemes)
+        val request = frontend.prepare(phonemes, voice)
         return try {
             val output = File(context.cacheDir, "kokoro-out-${System.nanoTime()}.pcm")
             runChain(request.bucket, request.inputDir, output)
@@ -116,16 +75,26 @@ class KokoroWorkerClient(private val context: Context) {
         }
     }
 
+    /**
+     * Run one synthesis chain through npud rather than a worker this app owns.
+     *
+     * npud keeps the kokoro worker warm across calls and across apps, so the
+     * per-utterance model load disappears and TTS, ASR and the LLM stop each
+     * holding their own copy of a worker. The request line is unchanged — npud
+     * passes payloads to the worker verbatim — and the worker still writes PCM
+     * to [output] directly, which works because every com.termux.* app shares
+     * Termux's UID.
+     *
+     * No fallback to a locally spawned worker on purpose: that would quietly
+     * mask a broken npud path instead of surfacing it.
+     */
     fun runChain(frames: Int, inputDir: File, output: File): ByteArray {
-        if (!isReady || process?.isAlive != true) start()
-
         try {
-            val w = writer ?: error("worker stdin is closed")
-            w.println("chain $frames ${inputDir.absolutePath} ${output.absolutePath}")
-            w.flush()
-
-            val status = readStatusLine()
-            if (!status.startsWith("KOKORO_G5_OK")) error(status)
+            NpudClient.generate(
+                NpudClient.KIND_TTS,
+                NPUD_MODEL,
+                "chain $frames ${inputDir.absolutePath} ${output.absolutePath}",
+            )
             val pcm = output.readBytes()
             if (pcm.isEmpty()) error("worker produced empty PCM")
             return pcm
@@ -134,21 +103,9 @@ class KokoroWorkerClient(private val context: Context) {
         }
     }
 
+    /** No-op beyond clearing local state: the worker outlives this app by design. */
     fun stop() {
         isReady = false
-        runCatching {
-            writer?.println("QUIT")
-            writer?.flush()
-        }
-        runCatching { writer?.close() }
-        process?.let { proc ->
-            runCatching {
-                if (!proc.waitFor(250, TimeUnit.MILLISECONDS)) proc.destroyForcibly()
-            }
-        }
-        process = null
-        writer = null
-        stdoutQueue.clear()
     }
 
     private fun readStatusLine(): String {
@@ -167,10 +124,24 @@ class KokoroWorkerClient(private val context: Context) {
     }
 
     companion object {
+        /** Model name as npud exposes it: the directory under <model-dir>/tts/.
+         *  It holds the bucketed models (f60/f100/...); the bucket is chosen
+         *  per request in the chain line, not at load time. */
+        const val NPUD_MODEL = "kokoro"
+
         private const val TAG = "KokoroWorkerClient"
         private const val TAG_ERR = "KokoroWorkerClient-err"
         private const val MODEL_DIR = "/data/local/tmp/udttsr/kokoro_models"
         private const val START_TIMEOUT_MS = 15_000L
         private const val RUN_TIMEOUT_MS = 60_000L
+        private const val SPLIT_GAP_MS = 70
+
+        fun silencePcm(durationMs: Int): ByteArray {
+            val frames = SAMPLE_RATE * durationMs / 1000
+            return ByteArray(frames * BYTES_PER_MONO_FRAME)
+        }
+
+        private const val SAMPLE_RATE = 24_000
+        private const val BYTES_PER_MONO_FRAME = 2
     }
 }
