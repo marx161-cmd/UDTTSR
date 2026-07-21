@@ -27,10 +27,9 @@ class UdttsrTtsService : TextToSpeechService() {
 
     override fun onGetVoices(): MutableList<Voice> {
         val features = emptySet<String>()
-        return mutableListOf(
-            Voice(TtsVoice.EN, Locale.US, Voice.QUALITY_NORMAL, Voice.LATENCY_LOW, false, features),
-            Voice(TtsVoice.DE, Locale.GERMANY, Voice.QUALITY_NORMAL, Voice.LATENCY_LOW, false, features),
-        )
+        return TtsVoice.all.mapTo(mutableListOf()) { entry ->
+            Voice(entry.name, entry.locale, Voice.QUALITY_NORMAL, Voice.LATENCY_LOW, false, features)
+        }
     }
 
     override fun onIsValidVoiceName(voiceName: String?): Int {
@@ -70,6 +69,7 @@ class UdttsrTtsService : TextToSpeechService() {
                 val started = System.currentTimeMillis()
                 val pcm = worker.synthesize(chunk, voice)
                 if (!writePcm(callback, pcm)) return
+                if (index != chunks.lastIndex && !writePcm(callback, KokoroWorkerClient.silencePcm(CHUNK_GAP_MS))) return
                 Log.i(TAG, "chunk ${index + 1}/${chunks.size} pcm_ms=${pcm.size / 2 * 1000 / SAMPLE_RATE} elapsed_ms=${System.currentTimeMillis() - started}")
             }
             if (stopped) callback.error(TextToSpeech.STOPPED) else callback.done()
@@ -110,5 +110,6 @@ class UdttsrTtsService : TextToSpeechService() {
         private const val TAG = "UDTTSR"
         private const val SAMPLE_RATE = 24_000
         private const val MAX_CALLBACK_CHUNK_BYTES = 4096
+        private const val CHUNK_GAP_MS = 120
     }
 }

@@ -8,7 +8,7 @@ class SettingsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(TextView(this).apply {
-            text = "UDTTSR Kokoro G5\n\nEnglish and German expose the same af_heart voice while the native worker is being wired."
+            text = "UDTTSR Kokoro G5\n\nAvailable style packs: af_heart and af_alloy. The NPU graphs are shared; only the Kokoro style vector changes."
             textSize = 18f
             setPadding(32, 32, 32, 32)
         })

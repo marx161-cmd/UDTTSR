@@ -15,7 +15,7 @@ text ──G2P (espeak-ng)──> phonemes ──ORT/XNNPACK in-app──> predi
                                                             bucket-fit via speed
                        │ stdin/stdout + files
                        ▼
-        libkokoro_g5_worker.so  (subprocess; jniLibs)
+        libkokoro_g5_worker.so  (subprocess; system sidecar or jniLibs)
         front_fN + generator_har_fN on the G5 NPU
                        ▼
                 24 kHz PCM ──AudioTrack──> ears
@@ -27,9 +27,9 @@ pick "UDTTSR" from the selection toolbar (`ACTION_PROCESS_TEXT`). Both hand off
 to a foreground `ReadAloudService` that plays PCM straight through `AudioTrack`.
 
 **Why a subprocess for the NPU:** untrusted apps SIGABRT on G5 firmware init
-("Failed to initialize SB"). A native binary spawned from the app's
-nativeLibraryDir bypasses it — pattern proven by SpectreBoard's
-`WhisperG5WorkerClient` and Poll-E's `WorkerConnection`.
+("Failed to initialize SB"). A native binary spawned from a stable executable
+path bypasses it — pattern proven by SpectreBoard's `WhisperG5WorkerClient`,
+Poll-E's `WorkerConnection`, and Agora's ROM-baked workers.
 
 **Why buckets + duration scaling:** the G5 compiler only compiles the
 generator at f20/f60/f100 frames (0.5/1.5/2.5 s; f≡20 mod 40 — f40/f80/f120
@@ -51,8 +51,8 @@ Details: `~/homelab/iree-stack/GoogleBeta/kokoro-g5/KOKORO_G5_HANDOFF.md`.
 | front_f{20,60,100} | `/data/local/tmp/udttsr/kokoro_models/` (ADB push) | G5 NPU via worker | compiled ✓ |
 | generator_har_f{20,60,100} | `/data/local/tmp/udttsr/kokoro_models/` (ADB push) | G5 NPU via worker | compiled ✓ |
 | har precompute (f0→spectrum) | `KokoroOnnxFrontend.runHar()` (ONNX) | app | done |
-| Worker binary | `worker/kokoro_g5_worker.cc` → jniLibs | subprocess | done |
-| Voice packs | `af_heart` only, app assets | — | more voices todo |
+| Worker binary | `worker/kokoro_g5_worker.cc` → `/system/bin/udttsr` or jniLibs | subprocess | done |
+| Voice packs | `af_heart`, `af_alloy`, app assets | — | wired for A/B testing |
 | TextToSpeechService + AudioTrack | `UdttsrTtsService.kt` | app | done |
 | Share/select-text trigger | `ShareReadActivity.kt` + `ReadAloudService.kt` | app | done |
 
@@ -73,9 +73,24 @@ Two fixes applied after initial bring-up:
   notification with a Stop action) as a quick way to trigger a read without
   going through another app's TTS settings.
 
-Remaining gaps: only one voice (`af_heart`); no runtime `POST_NOTIFICATIONS`
-request flow (`tools/deploy_debug.sh` grants it via `adb` instead); German
-phonemization is unverified beyond english.
+Remaining gaps: no runtime `POST_NOTIFICATIONS` request flow
+(`tools/deploy_debug.sh` grants it via `adb` instead); German phonemization is
+unverified beyond english.
+
+## crDroid system-app runtime note
+
+When UDTTSR ships as `/system/app/UDTTSR/UDTTSR.apk`, Android reports
+`nativeLibraryDir=/system/app/UDTTSR/lib/arm64`, but the prebuilt import does not
+populate that directory. The app therefore resolves subprocess executables from:
+
+1. `applicationInfo.nativeLibraryDir` — normal updated-system-app/debug install when Android extracts native libs.
+2. `/data/local/tmp/udttsr/bin` — adb smoke-test fallback, preferred over ROM sidecars for temporary tuning.
+3. `/system/bin/udttsr` — OTA path.
+
+The Kokoro worker requires the complete Google Tensor dispatch runtime, not just
+`libLiteRtDispatch_GoogleTensor.so`. It prefers `/system/lib64/agora` in the OTA
+and `/data/local/tmp/agora` on the current live device. Do not add `/vendor/lib64`
+to child `LD_LIBRARY_PATH`; that was removed after the crDroid migration.
 
 ## Repo hygiene note
 

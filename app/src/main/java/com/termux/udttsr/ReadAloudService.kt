@@ -66,7 +66,7 @@ class ReadAloudService : Service() {
 
         track.play()
         try {
-            for (chunk in chunks) {
+            for ((index, chunk) in chunks.withIndex()) {
                 if (stopped) break
                 val pcm = try {
                     worker.synthesize(chunk, TtsVoice.EN)
@@ -79,6 +79,10 @@ class ReadAloudService : Service() {
                     val written = track.write(pcm, offset, pcm.size - offset)
                     if (written <= 0) break
                     offset += written
+                }
+                if (!stopped && index != chunks.lastIndex) {
+                    val gap = KokoroWorkerClient.silencePcm(CHUNK_GAP_MS)
+                    track.write(gap, 0, gap.size)
                 }
             }
         } finally {
@@ -134,6 +138,7 @@ class ReadAloudService : Service() {
         private const val CHANNEL_ID = "udttsr-read-aloud"
         private const val NOTIFICATION_ID = 42
         private const val SAMPLE_RATE = 24_000
+        private const val CHUNK_GAP_MS = 120
         private const val EXTRA_TEXT = "text"
         const val ACTION_STOP = "com.termux.udttsr.READ_ALOUD_STOP"
 

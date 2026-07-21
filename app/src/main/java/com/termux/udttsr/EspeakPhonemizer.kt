@@ -8,16 +8,12 @@ import java.util.concurrent.TimeUnit
 
 class EspeakPhonemizer(private val context: Context) {
     fun phonemize(text: String, voice: String): String {
-        val lang = when (voice) {
-            TtsVoice.DE -> "de"
-            else -> "en-us"
-        }
+        val lang = if (TtsVoice.isGerman(voice)) "de" else "en-us"
         val normalized = normalizeText(text)
         if (normalized.isBlank()) return ""
         ensureData()
 
-        val nativeLibDir = context.applicationInfo.nativeLibraryDir
-        val binary = File(nativeLibDir, "libespeak_ng_bin.so")
+        val binary = NativeRuntime.executable(context, "libespeak_ng_bin.so")
         val pb = ProcessBuilder(
             binary.absolutePath,
             "-q",
@@ -26,7 +22,7 @@ class EspeakPhonemizer(private val context: Context) {
             lang,
             normalized,
         )
-        pb.environment()["LD_LIBRARY_PATH"] = "$nativeLibDir:/vendor/lib64"
+        pb.environment()["LD_LIBRARY_PATH"] = NativeRuntime.libraryPath(context)
         pb.environment()["ESPEAK_DATA_PATH"] = dataDir().absolutePath
         pb.redirectErrorStream(true)
 
@@ -110,7 +106,7 @@ class EspeakPhonemizer(private val context: Context) {
             .replace(Regex("(?<=[a-zɹː])(?=hˈʌndɹɪd)"), " ")
             .replace(Regex(" z(?=[;:,.!?¡¿—…\"«»“” ]|$)"), "z")
 
-        if (voice != TtsVoice.DE) {
+        if (!TtsVoice.isGerman(voice)) {
             s = s.replace(Regex("(?<=nˈaɪn)ti(?!ː)"), "di")
         } else {
             s = s

@@ -18,16 +18,17 @@ import kotlin.math.roundToInt
 class BucketOverflowException(message: String) : Exception(message)
 
 class KokoroOnnxFrontend(private val context: Context) : AutoCloseable {
-    private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
+    private val env: OrtEnvironment
     private val encoder: OrtSession
     private val prosody: OrtSession
     private val har: OrtSession
     private val vocab: Map<Int, Int>
-    private val voice: FloatArray
-    private val voiceRows: Int
-    private val voiceDim: Int
+    private val voices: Map<String, VoicePack>
 
     init {
+        NativeRuntime.loadOnnxRuntime(context)
+        env = OrtEnvironment.getEnvironment()
+
         val dir = ensureAssets()
         val options = OrtSession.SessionOptions().also {
             it.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
@@ -42,20 +43,26 @@ class KokoroOnnxFrontend(private val context: Context) : AutoCloseable {
             key.codePointAt(0) to vocabJson.getInt(key)
         }
 
-        val meta = JSONObject(File(dir, "voice_af_heart.json").readText())
-        val shape = meta.getJSONArray("shape")
-        voiceRows = shape.getInt(0)
-        val voiceChannels = shape.getInt(1)
-        voiceDim = shape.getInt(2)
-        require(voiceChannels == 1 && voiceDim == 256) { "unexpected voice shape: $meta" }
-        voice = readFloatAsset(File(dir, "voice_af_heart.f32"))
-        require(voice.size == voiceRows * voiceDim) { "bad voice size: ${voice.size}" }
+        voices = TtsVoice.kokoroVoices.associateWith { loadVoicePack(dir, it) }
     }
 
-    fun prepare(phonemes: String): PreparedChain {
+    private fun loadVoicePack(dir: File, name: String): VoicePack {
+        val meta = JSONObject(File(dir, "voice_$name.json").readText())
+        val shape = meta.getJSONArray("shape")
+        val rows = shape.getInt(0)
+        val voiceChannels = shape.getInt(1)
+        val dim = shape.getInt(2)
+        require(voiceChannels == 1 && dim == 256) { "unexpected voice shape: $meta" }
+        val voice = readFloatAsset(File(dir, "voice_$name.f32"))
+        require(voice.size == rows * dim) { "bad voice size for $name: ${voice.size}" }
+        return VoicePack(rows, dim, voice)
+    }
+
+    fun prepare(phonemes: String, voiceName: String): PreparedChain {
         val ids = idsFromIpa(phonemes)
         require(ids.size >= 2) { "phonemizer produced no known Kokoro symbols: $phonemes" }
-        val style = styleForTokenCount(ids.size)
+        val kokoroVoice = TtsVoice.kokoroVoice(voiceName)
+        val style = styleForTokenCount(ids.size, kokoroVoice)
         val styleDec = style.copyOfRange(0, 128)
         val stylePred = style.copyOfRange(128, 256)
 
@@ -69,7 +76,7 @@ class KokoroOnnxFrontend(private val context: Context) : AutoCloseable {
         writeFloats(File(dir, "input_2.bin"), fitted.noise)
         writeFloats(File(dir, "input_3.bin"), styleDec)
         writeFloats(File(dir, "input_4.bin"), harSource)
-        Log.i(TAG, "prepared phonemes=${phonemes.length} ids=${ids.size} bucket=f${fitted.bucket}")
+        Log.i(TAG, "prepared voice=$kokoroVoice phonemes=${phonemes.length} ids=${ids.size} bucket=f${fitted.bucket}")
         return PreparedChain(fitted.bucket, dir)
     }
 
@@ -99,9 +106,10 @@ class KokoroOnnxFrontend(private val context: Context) : AutoCloseable {
         return ids.toLongArray()
     }
 
-    private fun styleForTokenCount(tokenCount: Int): FloatArray {
-        val row = (tokenCount - 1).coerceIn(0, voiceRows - 1)
-        return voice.copyOfRange(row * voiceDim, row * voiceDim + voiceDim)
+    private fun styleForTokenCount(tokenCount: Int, voiceName: String): FloatArray {
+        val pack = voices[voiceName] ?: error("Kokoro voice missing: $voiceName")
+        val row = (tokenCount - 1).coerceIn(0, pack.rows - 1)
+        return pack.values.copyOfRange(row * pack.dim, row * pack.dim + pack.dim)
     }
 
     private fun runEncoder(ids: LongArray, stylePred: FloatArray): Encoded {
@@ -126,6 +134,12 @@ class KokoroOnnxFrontend(private val context: Context) : AutoCloseable {
 
         val bucket = BUCKETS.minBy { abs(ln(baseT.toDouble() / it.toDouble())) }
         var speed = baseT.toFloat() / bucket.toFloat()
+        val speedShift = maxOf(speed, 1.0f / speed)
+        if (encoded.tokenCount >= MIN_SPLIT_TOKEN_COUNT && speedShift > MAX_BUCKET_SPEED_SHIFT) {
+            throw BucketOverflowException(
+                "bucket f$bucket would require ${"%.2f".format(speedShift)}x tempo shift for $baseT frames"
+            )
+        }
         var indices = baseIndices
         repeat(4) {
             indices = durationIndices(encoded.dur, speed)
@@ -230,13 +244,20 @@ class KokoroOnnxFrontend(private val context: Context) : AutoCloseable {
 
     private fun ensureAssets(): File {
         val dir = File(context.filesDir, "kokoro-onnx")
-        val marker = File(dir, ".udttsr-ready")
-        if (marker.exists()) return dir
+        if (requiredAssets().all { File(dir, it).isFile }) return dir
         if (dir.exists()) dir.deleteRecursively()
         dir.mkdirs()
         copyAssetDir("kokoro", dir)
-        marker.writeText("ok\n")
         return dir
+    }
+
+    private fun requiredAssets(): List<String> {
+        return listOf(
+            "config.json",
+            "kokoro_pred_encoder.onnx",
+            "kokoro_pred_prosody.onnx",
+            "kokoro_har.onnx",
+        ) + TtsVoice.kokoroVoices.flatMap { listOf("voice_$it.json", "voice_$it.f32") }
     }
 
     private fun copyAssetDir(assetPath: String, target: File) {
@@ -280,9 +301,17 @@ class KokoroOnnxFrontend(private val context: Context) : AutoCloseable {
         val noise: FloatArray,
     )
 
+    private data class VoicePack(
+        val rows: Int,
+        val dim: Int,
+        val values: FloatArray,
+    )
+
     companion object {
         private const val TAG = "KokoroOnnxFrontend"
         private val BUCKETS = intArrayOf(20, 60, 100)
         private const val SLACK = 2
+        private const val MAX_BUCKET_SPEED_SHIFT = 1.30f
+        private const val MIN_SPLIT_TOKEN_COUNT = 12
     }
 }

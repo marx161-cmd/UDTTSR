@@ -47,7 +47,10 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = true
+            // false = store .so uncompressed + page-aligned (extractNativeLibs=false).
+            // Required for crDroid presigned-prebuilt check (compressed JNI libs are
+            // rejected by check_prebuilt_presigned_apk.py). Was true → broke OTA build.
+            useLegacyPackaging = false
         }
     }
 }

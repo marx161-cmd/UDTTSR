@@ -1,13 +1,15 @@
 # Kokoro G5 worker protocol
 
 The Android TTS service starts `libkokoro_g5_worker.so` from
-`nativeLibraryDir` with:
+the first executable path found in `/system/bin/udttsr`,
+`/data/local/tmp/udttsr/bin`, or `nativeLibraryDir`, with:
 
 ```text
---model_dir=/data/data/com.termux.udttsr/files/kokoro_models
---work_dir=/data/data/com.termux.udttsr/files/kokoro
---dispatch_lib_dir=/data/app/.../lib/arm64
+--model_dir=/data/local/tmp/udttsr/kokoro_models
+--dispatch_lib_dir=/system/lib64/agora
 ```
+
+On the live pre-OTA device the dispatch fallback is `/data/local/tmp/agora`.
 
 Startup stdout:
 
@@ -31,10 +33,10 @@ input_3.bin  style float32 [1,128]
 input_4.bin  har   float32 [1,22,120F+1]
 ```
 
-Success stdout:
+Success stdout includes raw float audio stats before PCM quantization:
 
 ```text
-KOKORO_G5_OK bucket=f60 pcm_bytes=72000 elapsed_ms=210
+KOKORO_G5_OK bucket=f60 run_ms=210 samples=36000 raw_peak=0.43 gain=2.1 pcm_peak=0.90 clipped=0
 ```
 
 Failure stdout:
