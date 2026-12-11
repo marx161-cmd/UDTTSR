@@ -121,6 +121,6 @@ This repo is source only. `.gitignore` excludes:
 ## Credits & licence
 
 - [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) by hexgrad — model + voices, Apache-2.0.
-- [misaki](https://github.com/hexgrad/misaki) G2P (hexgrad, Apache-2.0) for the phonemes.
-- Runs on Google's LiteRT on the Tensor G5 NPU.
+- [espeak-ng](https://github.com/espeak-ng/espeak-ng) (GPL-3.0-or-later) for text-to-phonemes.
+- [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT) for the in-app predictor; Google LiteRT for the Tensor G5 NPU part.
 - This app: GPL-3.0-or-later (see `LICENSE`). Personal proof of concept for one phone, not maintained.
