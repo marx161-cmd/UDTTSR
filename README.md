@@ -117,3 +117,10 @@ This repo is source only. `.gitignore` excludes:
 - Subprocess-client pattern to copy: `~/homelab/SpectreBoard/.../spectre/WhisperG5WorkerClient.kt`
 - Kokoro weights/voices: `~/homelab/models/hf/hexgrad/Kokoro-82M/`
 - Build: on comrade, `./gradlew assembleRelease` (Android builds NEVER on-device)
+
+## Credits & licence
+
+- [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) by hexgrad — model + voices, Apache-2.0.
+- [misaki](https://github.com/hexgrad/misaki) G2P (hexgrad, Apache-2.0) for the phonemes.
+- Runs on Google's LiteRT on the Tensor G5 NPU.
+- This app: GPL-3.0-or-later (see `LICENSE`). Personal proof of concept for one phone, not maintained.
